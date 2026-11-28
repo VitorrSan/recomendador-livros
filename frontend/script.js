@@ -30,6 +30,8 @@ const corDe = t => { let h = 0; for (const c of String(t)) h = (h * 31 + c.charC
 const inteiro = x => { const n = Math.round(Number(x)); return Number.isFinite(n) && n > 0 ? n : null; };
 
 // Aceita os nomes de colunas do dataset (title, book_cover, avg_rating...) e os nomes em português
+// Alguns campos do dataset vieram com escapes literais, como "Hodder \u0026 Stoughton".
+const semEscapes = v => String(v ?? "").replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
 function padronizarLivro(l, i) {
   const genero = l.genero ?? l.genre ?? l.genres ?? "";
   const capa = String(l.capa_url ?? l.capa ?? l.book_cover ?? l.cover ?? l.image_url ?? "");
@@ -44,7 +46,7 @@ function padronizarLivro(l, i) {
     nota: Number(l.nota ?? l.avg_rating ?? l.rating) || null,
     avaliacoes: inteiro(l.avaliacoes ?? l.num_ratings),
     paginas: inteiro(l.paginas ?? l.pages),
-    editora: l.editora ?? l.publisher ?? "",
+    editora: semEscapes(l.editora ?? l.publisher),
     descricao: l.descricao ?? l.description ?? "",
     url: /^https?:\/\//.test(url) ? url : ""
   };
