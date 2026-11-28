@@ -216,3 +216,16 @@ test("lê nota, avaliações, páginas, editora e link enviados pela API", () =>
   assert.equal(livro.editora, "Editora X");
   assert.equal(livro.url, "https://www.goodreads.com/book/show/5-mare");
 });
+
+test("sinopse cortada no dataset termina em frase ou palavra completa", () => {
+  const { contexto } = carregarInterface();
+  const cortada = contexto.resumir("Curta. Depois vem um trecho comprido sem ponto final que termina com uma wyvern, u", 1000);
+  assert.equal(cortada.cortado, true);
+  assert.equal(cortada.texto, "Curta. Depois vem um trecho comprido sem ponto final que termina com uma wyvern…");
+
+  const frase = contexto.resumir("Uma frase. Outra frase bem mais comprida que vai até perto do fim. Resto c", 1000);
+  assert.equal(frase.texto, "Uma frase. Outra frase bem mais comprida que vai até perto do fim.");
+
+  assert.deepEqual({ ...contexto.resumir("Texto completo.", 1000) }, { texto: "Texto completo.", cortado: false });
+  assert.ok(contexto.resumir("a ".repeat(200), 240).texto.length <= 241);
+});
