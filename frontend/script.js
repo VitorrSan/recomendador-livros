@@ -110,12 +110,24 @@ function fileiraHTML(titulo, itens) {
     <div class="trilho">${itens.map(posterHTML).join("")}</div>
     <button type="button" class="seta dir" aria-label="Próximos em ${esc(titulo)}">›</button></div><div class="prateleira"></div></section>`;
 }
+// O dataset guarda só o começo de cada sinopse. Corta no fim da última frase completa
+// (ou da última palavra, com "…") para o texto não terminar no meio de uma palavra.
+function resumir(texto, limite) {
+  const t = String(texto ?? "").trim();
+  const completo = /[.!?…"”»)]$/.test(t);
+  if (t.length <= limite && completo) return { texto: t, cortado: false };
+  const trecho = t.slice(0, limite);
+  const fimFrase = Math.max(...[". ", "! ", "? ", "… ", ".\u201d ", '." '].map(m => trecho.lastIndexOf(m)));
+  if (fimFrase > trecho.length * 0.7) return { texto: trecho.slice(0, fimFrase + 1).trim(), cortado: true };
+  const espaco = trecho.lastIndexOf(" ");
+  return { texto: (espaco > 0 ? trecho.slice(0, espaco) : trecho).replace(/[\s,;:–-]+$/, "") + "…", cortado: true };
+}
 function destaqueHTML(l, porNota) {
   const meta = [l.autor, l.ano].filter(Boolean).map(esc).join(" · ");
   return `<section class="destaque" style="--c:${corDe(l.titulo)}" aria-label="Livro em destaque">${capaHTML(l, "grande")}
     <div class="dest-info"><span class="selo">${porNota ? "★ Mais bem avaliado" : "Em destaque"}</span><h2>${esc(l.titulo)}</h2>
     <p class="meta">${meta}${l.genero ? ` <span class="pill">${esc(l.genero)}</span>` : ""}</p>
-    ${l.descricao ? `<p class="desc">${esc(String(l.descricao).slice(0, 240))}</p>` : ""}
+    ${l.descricao ? `<p class="desc">${esc(resumir(l.descricao, 240).texto)}</p>` : ""}
     <button type="button" class="botao" data-id="${esc(l.id)}">Ver recomendações →</button></div></section>`;
 }
 
@@ -170,12 +182,17 @@ async function mostrarLivro(id) {
     livro.nota ? `★ ${fmtNota(livro.nota)}${livro.avaliacoes ? ` (${livro.avaliacoes.toLocaleString("pt-BR")} avaliações)` : ""}` : "",
     livro.paginas ? `${livro.paginas} páginas` : "", esc(livro.editora)
   ].filter(Boolean).join(" · ");
+  const sinopse = resumir(livro.descricao, 1000);
+  const goodreads = /goodreads\.com/.test(livro.url);
+  const linkTexto = sinopse.cortado
+    ? (goodreads ? "Ler a sinopse completa no Goodreads" : "Ler a sinopse completa")
+    : (goodreads ? "Ver no Goodreads" : "Ver mais");
   app.innerHTML = `<button type="button" class="voltar">← Voltar à página anterior</button>
     <section class="detalhe" style="--c:${corDe(livro.titulo)}">${capaHTML(livro, "grande")}
       <div class="info"><h1>${esc(livro.titulo)}</h1>
       <p class="meta">${meta}${livro.genero ? ` <span class="pill">${esc(livro.genero)}</span>` : ""}</p>${meta2 ? `<p class="meta2">${meta2}</p>` : ""}
-      ${livro.descricao ? `<p class="desc">${esc(String(livro.descricao).slice(0, 600))}</p>` : ""}
-      ${livro.url ? `<p class="meta2"><a class="link" href="${esc(livro.url)}" target="_blank" rel="noopener">${/goodreads\.com/.test(livro.url) ? "Ver no Goodreads" : "Ver mais"} ↗</a></p>` : ""}</div></section>
+      ${sinopse.texto ? `<p class="desc">${esc(sinopse.texto)}</p>` : ""}
+      ${livro.url ? `<p class="meta2"><a class="link" href="${esc(livro.url)}" target="_blank" rel="noopener">${linkTexto} ↗</a></p>` : ""}</div></section>
     <div id="similares"><p class="vazio">Preparando suas recomendações...</p></div>`;
   window.scrollTo(0, 0);
   if (navegou) { const h = app.querySelector("h1"); h.tabIndex = -1; h.focus({ preventScroll: true }); } // leitor de tela começa no título
