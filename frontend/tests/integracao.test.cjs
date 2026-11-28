@@ -229,3 +229,9 @@ test("sinopse cortada no dataset termina em frase ou palavra completa", () => {
   assert.deepEqual({ ...contexto.resumir("Texto completo.", 1000) }, { texto: "Texto completo.", cortado: false });
   assert.ok(contexto.resumir("a ".repeat(200), 240).texto.length <= 241);
 });
+
+test("editora com escape literal do dataset aparece com o caractere certo", () => {
+  const { contexto } = carregarInterface();
+  assert.equal(contexto.padronizarLivro({ id: 1, editora: "Hodder \\u0026 Stoughton" }).editora, "Hodder & Stoughton");
+  assert.equal(contexto.padronizarLivro({ id: 2 }).editora, "");
+});
