@@ -1,333 +1,187 @@
 # Backend — Recomendador Semântico de Livros
 
-## 1. Sobre
+API de leitura do catálogo e de recomendações por similaridade entre livros. O FastAPI recebe as consultas, o SQLite guarda os registros e o NumPy compara vetores que a equipe já exportou do notebook.
 
-Backend do projeto acadêmico de recomendação semântica de livros, desenvolvido com Python, FastAPI, SQLModel e SQLite.
+- [Interface publicada no GitHub Pages](https://vitorrsan.github.io/recomendador-livros/)
+- [API em produção e documentação interativa](https://recomendador-livros-production.up.railway.app/docs)
 
-A API disponibiliza o catálogo e recomenda livros semelhantes com os embeddings gerados previamente pela equipe.
+## 1. Como as peças se conectam
 
-## 2. Tecnologias
+| Arquivo | Responsabilidade |
+|---|---|
+| `app/main.py` | Valida os parâmetros HTTP, aplica CORS e atende às rotas de catálogo, detalhe e recomendações. |
+| `app/models.py` | Define `Book`, o vínculo `GoodreadsBook` e o formato da resposta `LivroSimilar`. |
+| `app/db.py` e `migrations/` | Abrem o SQLite, fornecem sessões e aplicam revisões do Alembic. |
+| `app/importar_catalogo.py` | Lê, valida e importa o CSV, preservando IDs de registros já cadastrados. |
+| `app/nlp/recomendacoes.py` | Valida e carrega a matriz, normaliza os vetores e calcula o ranking. |
 
-- Python 3.12
-- FastAPI
-- Uvicorn
-- SQLModel e SQLAlchemy
-- Alembic
-- SQLite
-- NumPy
-- pytest
-- HTTPX2
+O `Book.id` é o número usado na URL da API. O identificador Goodreads vem da URL original e é a referência comum entre SQLite e metadados. Já o `book_id` do CSV de metadados é a posição do vetor na matriz. Por exemplo, `/books/1/similar` procura o Goodreads associado ao livro interno `1` e só então descobre qual linha da matriz deve comparar.
+
+## 2. Dados usados pela API
+
+A pasta [Data](../Data/) da `main` contém:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `livros_limpos_pt.csv` | Catálogo com 1.795 livros. Contém as sinopses em português e os gêneros tratados, com os mesmos IDs Goodreads do lote anterior. |
+| `livros_metadata.csv` | Mapa de posição na matriz e URL Goodreads para os 1.795 vetores. |
+| `embeddings_livros.npy` | Matriz com 1.795 vetores de 384 dimensões, calculados com os textos da versão anterior do catálogo. |
+
+Os [notebooks de limpeza](../Data/Limpeza_de_dado.ipynb) e [de embeddings](../Data/02_embeddings_e_similaridade.ipynb) mostram o processamento original. Os vetores distribuídos continuam associados aos mesmos livros. Traduzir o texto exibido no catálogo não recalcula a matriz.
+
+O Railway serve o catálogo em português a partir de `/data/books.db`. O CSV usado na atualização está em `/data/livros_limpos_pt.csv`. As recomendações usam a matriz e os metadados originais em `/data/nlp`. Esses arquivos ficam no volume persistente entre publicações da API.
 
 ## 3. Preparação do ambiente
 
-No Windows, instale o Python 3.12 e coloque os três arquivos do mesmo lote nos locais indicados no [guia de dados](../Data/README.md). Abra o PowerShell na raiz do repositório e execute os comandos abaixo. Execute os passos seguintes na pasta `backend`.
+No Windows, instale o Python 3.12. Abra o PowerShell na raiz do repositório:
 
 ```powershell
 Set-Location backend
 py -3.12 -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install --upgrade pip
 & .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 ```
 
-**Selecionar o ambiente no VS Code:**
-
-Abra a pasta do repositório no editor e use `Ctrl+Shift+P` → `Python: Select Interpreter` → `backend/.venv/Scripts/python.exe`.
-
-O Python selecionado pelo editor deve ser o mesmo ambiente em que as dependências foram instaladas. Caso imports como `fastapi`, `sqlmodel` ou `pytest` apareçam como não encontrados, confira essa seleção antes de reinstalar pacotes. Ativar o ambiente no terminal não garante que o analisador do editor utilize o mesmo interpretador.
+`requirements-dev.txt` inclui as dependências de execução e instala as ferramentas de teste. O Railway usa `requirements.txt`. No VS Code, em **Python: Select Interpreter**, selecione `backend/.venv/Scripts/python.exe`.
 
 ## 4. Executar a aplicação
 
-Primeiro valide o CSV. Sem `--aplicar`, o comando confere o arquivo e mostra a quantidade de livros sem gravar no SQLite. Depois importe o catálogo e inicie a API.
+A partir de `backend`, configure um banco temporário para experimentar o CSV versionado sem alterar seu catálogo existente:
 
 ```powershell
-& .\.venv\Scripts\python.exe -m app.importar_catalogo ../Data/livros_limpos.csv
-& .\.venv\Scripts\python.exe -m app.importar_catalogo ../Data/livros_limpos.csv --aplicar
+$env:BOOKS_DB_PATH = Join-Path ([System.IO.Path]::GetTempPath()) ("recomendador-" + [guid]::NewGuid() + ".db")
+$env:NLP_ARTIFACTS_DIR = (Resolve-Path ../Data).Path
+$csv = '../Data/livros_limpos_pt.csv'
+
+& .\.venv\Scripts\python.exe -m app.importar_catalogo $csv
+& .\.venv\Scripts\python.exe -m app.importar_catalogo $csv --aplicar
 & .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-O lote validado mostra 1.795 livros na validação e insere 1.795 livros em um banco novo. A API usa `http://127.0.0.1:8000`. Consulte ou teste as rotas na [documentação interativa](http://127.0.0.1:8000/docs).
-
-### Conferir a instalação
-
-Com a API em execução, abra outro PowerShell e consulte o primeiro livro do catálogo e seus similares.
+O primeiro comando do importador valida o CSV e deve informar 1.795 livros. O segundo cria ou atualiza o banco e grava os registros. O terceiro inicia o servidor em `127.0.0.1:8000`. Acesse [Swagger local](http://127.0.0.1:8000/docs) ou rode em outro PowerShell:
 
 ```powershell
 $api = 'http://127.0.0.1:8000'
 Invoke-RestMethod "$api/health"
-$primeiro = (Invoke-RestMethod "$api/books?limit=1")[0]
-Invoke-RestMethod "$api/books/$($primeiro.id)"
-Invoke-RestMethod "$api/books/$($primeiro.id)/similar?limit=3"
+Invoke-RestMethod "$api/books?offset=0&limit=3"
+Invoke-RestMethod "$api/books/1"
+Invoke-RestMethod "$api/books/1/similar?limit=3"
 ```
 
-Em um banco novo com o lote validado, o detalhe é de *The House in the Cerulean Sea* e o primeiro similar é *Somewhere Beyond the Sea*, com cosseno próximo de `0.835`. Para reproduzir a instalação, repita os passos em uma cópia limpa com os três arquivos conferidos no [guia de dados](../Data/README.md).
+Num banco novo com o lote validado, `/books/1` abre *The House in the Cerulean Sea*. Seu primeiro resultado esperado é *Somewhere Beyond the Sea*, com cosseno próximo de `0.835`.
 
-### Conectar o frontend
+### Configuração
 
-Em desenvolvimento, as origens do frontend permitidas por padrão são `http://localhost:5173` e `http://127.0.0.1:5173`. A API oferece rotas HTTP de leitura por `GET`. Para autorizar outras origens, defina `CORS_ORIGINS` no mesmo PowerShell antes de iniciar a API. Informe origens completas com protocolo, host e porta, separadas por vírgula, sem caminhos ou barras finais.
+| Variável | Padrão local | Para que serve |
+|---|---|---|
+| `BOOKS_DB_PATH` | `backend/books.db` | Escolhe o arquivo SQLite usado pela API e pelo importador. |
+| `NLP_ARTIFACTS_DIR` | `backend/app/nlp` | Pasta com os metadados e a matriz. Aponte para `Data` ao usar os arquivos versionados. |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Lista de origens do navegador, separadas por vírgula, sem caminhos nem barra final. |
+| `SQL_ECHO` | Desligado | Controla a saída de consultas SQL nos logs. |
 
-```powershell
-$env:CORS_ORIGINS = 'http://localhost:5174,http://127.0.0.1:5174'
-```
+Para testar pelo site local, siga o [guia do frontend](../frontend/README.md) e aponte `API_URL` para `http://127.0.0.1:8000`. Alterar `CORS_ORIGINS` substitui a lista padrão.
 
-A variável substitui a lista padrão. Inclua na configuração todas as origens que a equipe vai usar. Reinicie o servidor depois de alterar a variável.
+## 5. Contrato HTTP
 
-## 5. Banco de dados
+| Rota | Comportamento |
+|---|---|
+| `GET /health` | Responde `{"status":"ok"}` quando o processo atende HTTP. |
+| `GET /books?offset=0&limit=20` | Lista por ID crescente. `offset` é a quantidade a pular e `limit` aceita 1 a 100. O padrão é 20. Devolve `[]` quando a página está vazia. |
+| `GET /books/{book_id}` | Retorna o livro ou `404` se o ID válido estiver ausente. |
+| `GET /books/{book_id}/similar?limit=5` | Retorna itens `{livro, similaridade}` em ordem decrescente. O `limit` aceita 1 a 20. |
 
-O banco utilizado nesta fase é SQLite.
+Os IDs são inteiros positivos e o `offset` é um inteiro não negativo, sujeitos ao máximo do SQLite. Parâmetros inválidos retornam `422`. A rota de similares retorna `404` para livro inexistente, `[]` se não houver origem mapeada, vetor ou candidatos cadastrados, e `503` se o livro tiver vínculo e os artefatos estiverem ausentes ou inválidos. Por isso, além de `/health`, teste `/books` e `/similar` para conferir todo o serviço.
 
-O arquivo `books.db` é local e não deve ser versionado no GitHub. Por padrão, fica na pasta `backend`. A variável `BOOKS_DB_PATH` permite escolher outro caminho, como `/data/books.db` em um volume do Railway. A API e o importador usam a mesma configuração.
+O JSON de `Book` contém `id`, `titulo`, `autor`, `descricao`, `ano_publicacao`, `genero`, `capa_url`, `nota`, `avaliacoes`, `paginas`, `editora` e `url`. Os campos opcionais podem vir como `null`. `nota` é a média de avaliações do Goodreads e `similaridade` é o cosseno entre vetores, num intervalo de −1 a 1. A nota mede avaliações de leitores. O cosseno mede proximidade entre os textos representados na matriz.
 
-O modelo atual `Book` contém os campos:
+### Como o ranking é calculado
 
-- `id`
-- `titulo`
-- `autor`
-- `ano_publicacao`
-- `genero`
-- `descricao`
-- `capa_url`
-- `nota`
-- `avaliacoes`
-- `paginas`
-- `editora`
-- `url`
+1. A API encontra o ID Goodreads da origem usando o índice único de `goodreadsbook.book_id`.
+2. A primeira consulta carrega os artefatos. O código valida o alinhamento das posições e normaliza os vetores. O produto escalar entre vetores de norma 1 resulta no cosseno.
+3. O NumPy compara o vetor escolhido com a matriz. A API exclui a origem, consulta os candidatos em lotes e devolve os primeiros livros realmente cadastrados, respeitando a ordem do ranking.
 
-### Atualizar a estrutura do SQLite
+A matriz fica em memória no processo. Reinicie a API após substituir os artefatos. O índice agiliza o acesso aos registros no SQLite. Calcular o ranking ainda envolve comparar o vetor de origem com a matriz inteira.
 
-O Alembic registra na tabela `alembic_version` a revisão aplicada ao banco. Durante o `lifespan` do FastAPI, `atualizar_banco()` executa as revisões pendentes. O importador aplica as mesmas revisões ao gravar. As revisões criam as tabelas em um banco novo, acrescentam as colunas opcionais a bancos antigos e criam o índice único de `goodreadsbook.book_id`. O índice acelera a consulta pelo ID interno e impede cadastrar dois vínculos Goodreads para o mesmo livro. A atualização mantém os registros e os IDs existentes.
+## 6. SQLite, migrações e reimportação
 
-Para rodar a migração manualmente a partir da pasta `backend`, use:
+O Alembic registra a revisão atual em `alembic_version`. A inicialização da API e o importador com `--aplicar` executam revisões pendentes. As migrações criam as tabelas em um banco vazio, acrescentam colunas opcionais em bancos legados e impõem um vínculo Goodreads por livro interno. Para aplicar as revisões manualmente ao banco selecionado:
 
 ```powershell
 & .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-O comando aplica as revisões até a mais recente ao banco apontado por `BOOKS_DB_PATH`, ou a `backend/books.db` quando a variável estiver ausente. Para experimentar a atualização de um banco existente, aponte a variável para uma cópia desse banco.
+O CSV exige `title`, `author`, `description` e `url`. `avg_rating`, `num_ratings`, `pages` e `publisher` viram `nota`, `avaliacoes`, `paginas` e `editora`. O importador valida cada linha, gera um link Goodreads a partir do identificador e aceita contagens inteiras no formato `393.0`.
 
-Faça um backup do volume antes de publicar uma versão com migrações. As revisões iniciais preservam tabelas legadas e usam o backup como caminho de restauração.
+Ao reaplicar o CSV com `--aplicar`, o importador completa capa, nota, avaliações, páginas, editora e URL quando ainda estão nulas. Ele preserva a descrição, o gênero e os IDs existentes.
 
-### Importar o catálogo do Goodreads
+Para publicar uma tradução, acrescente `--atualizar-textos` a `--aplicar`. O importador encontra cada livro pelo ID Goodreads e substitui a sinopse e o gênero quando o CSV traz um valor preenchido e diferente. Um gênero vazio preserva o anterior. IDs Goodreads novos geram novos registros. Para um lote destinado apenas à tradução, confira numa cópia do banco que o resultado mostra `Inseridos: 0`. A execução sem `--aplicar` valida apenas o arquivo.
 
-O formato de entrada é CSV separado por vírgula, em UTF-8 com ou sem BOM. `title`, `author`, `description` e `url` são obrigatórios. `year`, `genre` e `book_cover` são opcionais, assim como `avg_rating`, `num_ratings`, `pages` e `publisher`, que são gravados como `nota`, `avaliacoes`, `paginas` e `editora`. Anos e contagens exportados como `2024.0` são aceitos quando representam um inteiro. Campos opcionais vazios são gravados como nulos. Quando preenchido, `book_cover` deve ser uma URL HTTP ou HTTPS.
+Em 28/11/2026, a atualização no Railway traduziu 1.795 sinopses e alterou 1.493 gêneros. Os 1.795 vínculos e os demais campos coincidiram com o backup. Repetir a importação na cópia de teste resultou em zero alterações.
 
-O número em `goodreads.com/book/show/<id>-...` identifica o registro de origem. A tabela `GoodreadsBook` liga esse número ao ID gerado pelo SQLite. Um ID repetido com dados iguais no CSV representa um único livro. Dados divergentes para o mesmo ID interrompem a validação. Ao reaplicar o CSV, o importador preenche capa, nota, avaliações, páginas, editora e URL que ainda estiverem nulas. Os IDs e os valores já cadastrados são preservados.
+## 7. Testes
 
-A URL devolvida pela API para um livro importado é montada a partir do ID Goodreads validado, no formato `https://www.goodreads.com/book/show/<id>`.
+Na pasta `backend`:
 
-Para testar outro lote completo, use uma cópia separada do repositório com um `backend/books.db` novo. A reimportação é incremental e mantém os livros já cadastrados, inclusive os ausentes do novo CSV.
+```powershell
+& .\.venv\Scripts\python.exe -m pytest -q
+```
 
-## 6. Endpoints implementados
-
-**GET /health**
-
-Verifica se a aplicação responde corretamente.
-
-Resposta esperada: `{"status": "ok"}`
-
-**GET /books**
-
-Consulta os livros cadastrados no SQLite e retorna uma lista em JSON, ordenada por ID crescente e com paginação aplicada no banco de dados.
-
-Parâmetros opcionais da consulta:
-
-| Parâmetro | Padrão | Valores aceitos | Finalidade |
-|---|---|---|---|
-| `offset` | `0` | Inteiro entre zero e 2⁶³ − 1 | Quantidade de livros a pular |
-| `limit` | `20` | Inteiro entre 1 e 100 | Quantidade máxima de livros a retornar |
-
-Exemplos:
-
-- `/books`: retorna até os primeiros 20 livros.
-- `/books?offset=0&limit=20`: primeira página de até 20 livros.
-- `/books?offset=20&limit=20`: segunda página de até 20 livros.
-- `/books?offset=40&limit=20`: terceira página de até 20 livros.
-
-Sem parâmetros, a listagem passa a retornar no máximo 20 livros. Para percorrer o catálogo, o Front-end deve aumentar o `offset` pelo `limit` utilizado.
-
-Se o banco estiver vazio ou o `offset` estiver além dos registros disponíveis, a resposta será uma lista vazia: `[]`, com HTTP `200`. A última página pode conter menos livros que o `limit`.
-
-Parâmetros inválidos, como `offset=-1`, `limit=0` ou `limit=101`, recebem HTTP `422` com detalhes da validação. A resposta continua sendo uma lista, sem metadados de total de livros ou páginas.
-
-**GET /books/{book_id}**
-
-Consulta um livro pela chave primária `id`. O parâmetro `book_id` faz parte do caminho e deve ser um inteiro entre 1 e 2⁶³ − 1.
-
-Exemplo: `/books/7` procura o livro de ID `7`, independentemente da página em que ele apareça na listagem.
-
-- Livro encontrado: HTTP `200` com um objeto JSON com os campos de `Book`. Os campos opcionais que não têm valor cadastrado aparecem como `null`.
-- ID válido, mas inexistente: HTTP `404` com `{"detail": "Livro não encontrado"}`. O mesmo ocorre se o catálogo estiver vazio.
-- ID inválido, como `/books/abc`, `/books/1.5`, `/books/0` ou `/books/-1`: HTTP `422` com detalhes da validação.
-
-A consulta utiliza `session.get(Book, book_id)` para buscar diretamente pela chave primária, sem carregar a lista de livros.
-
-**GET /books/{book_id}/similar**
-
-Retorna uma lista de recomendações ordenadas por similaridade do cosseno. Cada item tem `livro` (com os mesmos campos de `GET /books/{book_id}`) e `similaridade` (número de −1 a 1). O parâmetro `limit` aceita valores de 1 a 20, com padrão de 5. Exemplo: `/books/1/similar?limit=3`.
-
-Coloque `embeddings_livros.npy` e `livros_metadata.csv`, exportados juntos pelo notebook da equipe, em `backend/app/nlp`. Para usar outro diretório, configure `NLP_ARTIFACTS_DIR`. O CSV identifica a posição de cada vetor pela coluna `book_id` e o livro pela URL do Goodreads. O Backend cruza o ID Goodreads com o SQLite para devolver os IDs usados pela API.
-
-A rota usa o índice de `goodreadsbook.book_id` para encontrar a origem. O cálculo da similaridade percorre a matriz de vetores. Depois de ordenar os candidatos, a API busca os registros no SQLite em lotes e encerra a consulta ao preencher o limite solicitado.
-
-Os arquivos são carregados e validados na primeira consulta de similares. Reinicie o servidor ao substituir os artefatos. A API responde com:
-
-- HTTP `200` e uma lista de similares, sempre sem o próprio livro. A lista fica vazia se o livro existir mas não tiver vetor ou candidatos no catálogo.
-- HTTP `404` se o livro não existir.
-- HTTP `422` se o ID ou o limite for inválido.
-- HTTP `503` se o livro tiver vínculo no catálogo e os artefatos para recomendar estiverem ausentes ou inválidos.
-
-O frontend pode usar `GET /books?offset=0&limit=20` no catálogo e `GET /books/{id}` ao abrir um livro. Na mesma página, consulte `GET /books/{id}/similar` para obter os cards de recomendação. Use `livro.id` para abrir um card e preserve a ordem da resposta. Uma lista vazia indica que não há similares para exibir. Em caso de `503`, mantenha o detalhe do livro visível e apresente a indisponibilidade da recomendação. Os campos opcionais de `livro` podem ser `null`.
-
-## 7. Testes automatizados
-
-Executar na pasta `backend`:
-
-`& .\.venv\Scripts\python.exe -m pytest -v`
-
-Testes existentes:
-
-- `test_health.py`: verifica o endpoint `/health`.
-- `test_books.py`: verifica catálogo vazio, listagem, paginação padrão, uso independente dos parâmetros, páginas ordenadas, limites aceitos e parâmetros inválidos, utilizando um banco SQLite temporário por teste.
-- `test_importar_catalogo.py`: verifica validação do CSV, cadastro e reimportação em SQLite temporário.
-- `test_recomendacoes.py`: verifica o vínculo por Goodreads, a ordem do ranking e as respostas quando faltam livros ou artefatos.
-- `test_cors.py`: verifica as origens padrão, a configuração por variável e as regras para origens diferentes.
-- `test_configuracao.py`: verifica caminhos externos, inicialização da API, persistência após reinício, importação no banco configurado e controle dos logs SQL.
-
-Os testes de livros também cobrem a consulta por ID: primeiro, intermediário e último livro do catálogo de teste, incluindo um livro fora da primeira página; resposta completa; ID inexistente; catálogo vazio; e IDs inválidos.
-
-Os testes não dependem de livros cadastrados no banco local do desenvolvedor.
+Os testes cobrem paginação, detalhe, CORS, formatos de importação, preservação dos IDs, migração de banco legado, rollback se houver vínculo duplicado e ranking com candidatos ausentes ou empatados. Usam bancos temporários e não exigem o catálogo de produção.
 
 ## 8. Publicar a API no Railway
 
-O Railway executa uma cópia do Backend em um servidor. O endereço público dessa API permite que o frontend consulte os livros sem depender do computador de um integrante. Código, dados e endereço de acesso precisam estar preparados para a publicação funcionar.
-
 ### 8.1. Configurar o serviço existente
 
-Abra o projeto no Railway e selecione o serviço da API que já está conectado ao repositório `VitorrSan/recomendador-livros`. Em **Settings**, confira as configurações abaixo. A branch selecionada deve conter as alterações de preparação para hospedagem revisadas pela equipe.
+O serviço atual usa o repositório `VitorrSan/recomendador-livros`, diretório raiz `/backend`, Python 3.12.10 e healthcheck `/health`. O Uvicorn deve escutar em `0.0.0.0` na porta fornecida pelo Railway:
 
-| Configuração | Valor |
-|---|---|
-| Repositório | `VitorrSan/recomendador-livros` |
-| Root Directory | `/backend` |
-| Versão do Python | `3.12.10`, definida em `backend/.python-version` |
-| Start Command | `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
-| Healthcheck Path | `/health` |
+```sh
+python -m uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}"
+```
 
-Cole o Start Command no campo do Railway. `app.main:app` identifica a aplicação FastAPI; `0.0.0.0` permite que ela receba conexões do serviço; `$PORT` utiliza a porta fornecida pelo Railway. O comando de produção não usa `--reload`.
-
-Em **Networking**, use o domínio público do serviço. O **Target Port** desse domínio deve corresponder à porta em que o Uvicorn iniciou, visível nos logs e na variável `PORT`. Por exemplo, se os logs mostrarem `0.0.0.0:8080`, configure `8080`. A porta `5173` é a do frontend local e não deve ser copiada para esse campo quando a API estiver em outra porta. Consulte a [orientação oficial para porta de destino](https://docs.railway.com/networking/troubleshooting/application-failed-to-respond).
+O Railpack executa `/app/.venv/bin/python -m pip install --upgrade pip==26.3` na etapa de build, configurada pela variável de serviço `RAILPACK_BUILD_CMD`. Após o deploy, confira a versão dentro do serviço com `python -m pip --version`.
 
 ### 8.2. Guardar banco e artefatos em um volume
 
-Anexe um volume ao serviço da API com o ponto de montagem `/data`. Pense nele como a pasta de dados que permanece disponível quando uma nova versão do código é publicada. Conforme a [documentação de volumes](https://docs.railway.com/volumes), arquivos gravados fora do volume não têm essa persistência.
-
-Em **Variables**, configure:
+Monte o volume em `/data` e configure as variáveis do serviço.
 
 ```dotenv
 BOOKS_DB_PATH=/data/books.db
 NLP_ARTIFACTS_DIR=/data/nlp
-SQL_ECHO=false
 CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://vitorrsan.github.io
+SQL_ECHO=false
 ```
 
-`BOOKS_DB_PATH` escolhe o arquivo SQLite. `NLP_ARTIFACTS_DIR` indica a pasta dos vetores e metadados. `SQL_ECHO=false` evita registrar cada consulta SQL nos logs. `CORS_ORIGINS` lista as origens autorizadas a consultar a API a partir do navegador. A origem do GitHub Pages contém apenas o protocolo e o domínio.
-
-Aplique as configurações e aguarde o serviço iniciar. A migração roda na inicialização da API, quando o volume está disponível. Execute a importação descrita abaixo no serviço em execução.
+Antes de alterar o esquema ou os textos de um banco existente, faça uma cópia consistente com `sqlite3.Connection.backup()` e verifique a integridade da cópia com `PRAGMA integrity_check`. O Alembic roda na inicialização, quando o volume está montado.
 
 ### 8.3. Enviar o lote validado
 
-CSV, banco e embeddings continuam fora do commit. O deploy pelo GitHub não envia esses arquivos. Confira primeiro os três arquivos e seus hashes no [guia de dados](../Data/README.md).
-
-Para transferi-los, instale a ferramenta de terminal do Railway seguindo o [guia oficial da CLI](https://docs.railway.com/cli). O procedimento desta publicação foi validado com Railway CLI `5.75.0` e o cliente OpenSSH `9.5` do Windows. No PowerShell, a partir da raiz do repositório, entre na conta e selecione o projeto existente, o ambiente e o serviço da API:
-
-```powershell
-railway login
-railway link
-railway status
-```
-
-Confira o destino exibido por `railway status` antes de continuar. Não é necessário criar outro projeto. Para identificar a chave SSH dedicada e o destino das cópias, defina:
+Na raiz do repositório, confira o projeto, o ambiente e o serviço com `railway status`. No PowerShell, estes comandos enviam o CSV e mostram o hash em cada ponta. Use a chave já cadastrada na sua conta.
 
 ```powershell
 $chaveRailway = Join-Path $env:USERPROFILE '.ssh\id_ed25519_entre_livros'
 $destinoRailway = 'recomendador-livros-production.up.railway.app@ssh.railway.com'
+Get-FileHash .\Data\livros_limpos_pt.csv -Algorithm SHA256
+scp -i $chaveRailway .\Data\livros_limpos_pt.csv "${destinoRailway}:/data/livros_limpos_pt.csv"
+railway ssh -i $chaveRailway -- sha256sum /data/livros_limpos_pt.csv
 ```
 
-A chave fica na pasta pessoal `.ssh`, fora do repositório. Se ela ainda não existir, execute o bloco abaixo em um terminal interativo. A verificação interrompe o comando caso encontre algum dos arquivos, evitando sobrescrever uma chave existente. O `ssh-keygen` perguntará sobre a senha de proteção da chave.
-
-```powershell
-if ((Test-Path -LiteralPath $chaveRailway) -or (Test-Path -LiteralPath "${chaveRailway}.pub")) {
-    throw 'A chave ou sua parte pública já existe. Confira os arquivos sem sobrescrevê-los.'
-}
-New-Item -ItemType Directory -Path (Split-Path -Parent $chaveRailway) -Force | Out-Null
-ssh-keygen -t ed25519 -f $chaveRailway -C 'EntreLivros-publicacao'
-```
-
-Se a chave já existe, pule a geração. O arquivo sem extensão é a chave privada: não deve ser compartilhado, copiado para o projeto ou incluído em commit. Cadastre **somente a chave pública**, terminada em `.pub`, na conta autenticada do Railway:
-
-```powershell
-railway ssh keys add --key "${chaveRailway}.pub" --name EntreLivros-publicacao
-```
-
-Nesta publicação, o transporte SFTP embutido de `railway volume files` ficou sem responder e terminou por timeout, enquanto o OpenSSH nativo funcionou. Por isso, o caminho validado usa `railway ssh` com a chave explícita para criar a pasta e `scp` para enviar os arquivos ao volume:
-
-```powershell
-railway ssh -i $chaveRailway -- mkdir -p /data/nlp
-scp -i $chaveRailway .\Data\livros_limpos.csv "${destinoRailway}:/data/livros_limpos.csv"
-scp -i $chaveRailway .\backend\app\nlp\livros_metadata.csv "${destinoRailway}:/data/nlp/livros_metadata.csv"
-scp -i $chaveRailway .\backend\app\nlp\embeddings_livros.npy "${destinoRailway}:/data/nlp/embeddings_livros.npy"
-```
-
-O domínio do serviço é o usuário da conexão em `ssh.railway.com`, conforme a [orientação oficial de transferência com SCP e SFTP](https://docs.railway.com/cli/ssh#copy-files-with-scp-and-sftp). O OpenSSH `9.5` usa SFTP por padrão no comando `scp`. Os comandos são destinados ao primeiro envio; se os destinos já existirem, confira o lote antes de decidir substituí-los.
-
-Depois da cópia, obtenha os hashes dos arquivos remotos e compare-os com o [guia de dados](../Data/README.md). O comando abaixo apenas lê os arquivos do volume:
-
-```powershell
-railway ssh -i $chaveRailway -- sha256sum /data/livros_limpos.csv /data/nlp/livros_metadata.csv /data/nlp/embeddings_livros.npy
-```
+Compare os hashes antes de importar. Para montar um ambiente novo, envie também `Data/livros_metadata.csv` e `Data/embeddings_livros.npy` para `/data/nlp/`. A tradução dos textos exibidos usa os vetores que já estão no volume de produção. [Guia de SSH e SCP do Railway](https://docs.railway.com/cli/ssh#copy-files-with-scp-and-sftp).
 
 ### 8.4. Importar no servidor e conferir a API
 
-O próximo comando executa o importador dentro do serviço remoto, usando o CSV e o banco do volume:
+Abra o terminal do serviço com `railway ssh -i $chaveRailway`. Em um banco novo, valide o CSV e faça a primeira importação.
 
-```powershell
-railway ssh -i $chaveRailway -- python -m app.importar_catalogo /data/livros_limpos.csv --aplicar
+```sh
+python -m app.importar_catalogo /data/livros_limpos_pt.csv
+python -m app.importar_catalogo /data/livros_limpos_pt.csv --aplicar
 ```
 
-A [referência de SSH](https://docs.railway.com/cli/ssh) explica a execução remota de comandos. Se o painel oferecer um console com shell dentro do serviço, também é possível executar nele `python -m app.importar_catalogo /data/livros_limpos.csv --aplicar`. Não substitua SSH por `railway run`: este último executa o programa no seu computador com as variáveis do Railway, sem acessar o volume remoto.
+Para um banco já populado, depois do backup e do ensaio descritos na seção 6, execute a importação com a opção de tradução.
 
-Em um banco novo, o lote validado insere 1.795 livros. A publicação atual disponibiliza esse catálogo em [recomendador-livros-production.up.railway.app](https://recomendador-livros-production.up.railway.app/docs). Reinicie o serviço ao substituir os artefatos, pois os vetores ficam em memória depois da primeira consulta. Para conferir o resultado no PowerShell local:
-
-```powershell
-$api = 'https://recomendador-livros-production.up.railway.app'
-Invoke-RestMethod "$api/health"
-$livros = Invoke-RestMethod "$api/books?limit=1"
-if ($livros.Count -eq 0) { throw 'O catálogo remoto está vazio. Confira a importação e BOOKS_DB_PATH.' }
-$primeiro = $livros[0]
-Invoke-RestMethod "$api/books/$($primeiro.id)"
-Invoke-RestMethod "$api/books/$($primeiro.id)/similar?limit=3"
+```sh
+python -m app.importar_catalogo /data/livros_limpos_pt.csv --aplicar --atualizar-textos
 ```
 
-`/health` confirma que a aplicação responde, mas não comprova que o catálogo foi importado ou que os embeddings estão disponíveis. Confira também o livro retornado e seus similares. No lote publicado, *The House in the Cerulean Sea* recomenda *Somewhere Beyond the Sea* em primeiro lugar, com cosseno próximo de `0.834961`, equivalente a aproximadamente `83,496%` de proximidade entre vetores. Esse valor não é a probabilidade de o usuário gostar do livro.
+Confira `/health`, `/books/1` e `/books/1/similar?limit=3` na API publicada. Para este lote, o livro 1 aparece como *Fantasia* e o primeiro similar é *Somewhere Beyond the Sea*. Abra o mesmo livro no GitHub Pages para conferir a sinopse e o link do Goodreads.
 
-A persistência foi validada após um novo deploy: a API pública manteve os 1.795 livros e o mesmo ranking de recomendações, usando o banco e os artefatos no volume `/data`.
-
-Depois de publicar uma versão que acrescente campos ao catálogo, reaplique o CSV do mesmo lote para preencher os campos nulos nos livros existentes. A migração atualiza a estrutura e o importador preenche os dados sem trocar os IDs.
-
-Use o frontend publicado para conferir catálogo, detalhe e recomendações no navegador. [GitHub Pages](https://vitorrsan.github.io/recomendador-livros/).
-
-## 9. Funcionalidades futuras
-
-- Filtros no catálogo.
-- Busca semântica por texto.
-- Avaliação da relevância das recomendações com a equipe.
-
-A integração local entre catálogo, detalhe e similares já foi validada com a interface. Nas próximas publicações, repita a conferência usando o domínio remoto e os dados do volume.
-
-## 10. Observações
-
-O projeto está em desenvolvimento acadêmico.
-
-O Backend não depende de dados de exemplo fixados no código para iniciar.
-
-O banco SQLite criado localmente não deve ser enviado ao GitHub.
-
-O Railway instala `requirements.txt`, com as dependências necessárias para executar a API e atualizar o banco. Para desenvolvimento, instale `requirements-dev.txt`, que inclui o ambiente de produção e as ferramentas de teste.
+A API expõe publicamente o catálogo para leitura. CORS limita quais origens do navegador podem acessar suas respostas e não funciona como autenticação. Guarde o SQLite, os backups, as chaves SSH privadas e qualquer segredo fora do repositório e do pacote publicado. O endereço público da API é uma configuração da interface.
