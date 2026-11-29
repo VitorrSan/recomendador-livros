@@ -1,10 +1,11 @@
 # Frontend — Recomendador Semântico de Livros
 
-Site em HTML, CSS e JavaScript puro, com tema preto, amarelo e madeira. Por padrão, carrega o catálogo e as recomendações da API FastAPI publicada em `https://recomendador-livros-production.up.railway.app`. A publicação da interface está preparada para o GitHub Pages, mantendo a execução local disponível para desenvolvimento.
+Site em HTML, CSS e JavaScript puro, com tema preto, amarelo e madeira. Por padrão, carrega o catálogo e as recomendações da API FastAPI publicada em `https://recomendador-livros-production.up.railway.app`. O site está publicado no GitHub Pages em [vitorrsan.github.io/recomendador-livros](https://vitorrsan.github.io/recomendador-livros/), e a execução local continua disponível para desenvolvimento.
 
-- A tela inicial mostra um livro em destaque e fileiras por gênero com pelo menos três títulos. Quando não há gêneros com essa quantidade, mostra uma fileira geral.
+- A tela inicial mostra um livro em destaque, as fileiras "Mais bem avaliados" e "Mais populares" e fileiras por gênero com pelo menos três títulos. Quando não há gêneros com essa quantidade, mostra uma fileira geral.
 - A busca sugere títulos e autores enquanto o usuário digita, com navegação pelo teclado e normalização de acentos.
-- A página do livro mostra sinopse, autor, gênero, ano e capa, conforme os dados disponíveis, e consulta seus similares no Backend.
+- A página do livro mostra capa, autor, ano, gênero, nota, número de avaliações, páginas, editora e sinopse, conforme os dados disponíveis, e consulta seus similares no Backend.
+- O dataset guarda só o começo de cada sinopse. A interface mostra o texto inteiro disponível, termina na última frase ou palavra completa (com "…") e, nesses casos, oferece o link "Ler a sinopse completa no Goodreads".
 - Clicar em um livro da fileira ou dos similares abre seu detalhe. O botão voltar do navegador funciona e o endereço `#livro-ID` permite compartilhar a seleção.
 - Quando a capa está ausente ou falha ao carregar, a interface apresenta o título sobre uma capa colorida.
 
@@ -48,11 +49,11 @@ Enquanto a interface estiver apenas no computador, mantenha as duas origens loca
 
 ## Contrato de integração
 
-Na inicialização, `carregarLivros()` percorre `GET /books?offset=0&limit=100` e as páginas seguintes até receber uma página com menos de 100 itens. Isso disponibiliza o catálogo completo para as fileiras e a busca local.
+Na inicialização, `carregarLivros()` pede `GET /books?offset=...&limit=100` em lotes de quatro páginas simultâneas, até receber uma página com menos de 100 itens. Com 1.795 livros, são cinco rodadas em vez de dezoito pedidos em sequência. Isso disponibiliza o catálogo completo para as fileiras e a busca local.
 
 Ao abrir um livro, o detalhe usa o registro já carregado. A interface solicita `GET /books/{id}/similar?limit=10` para receber até dez recomendações. A resposta é uma lista de objetos com `livro`, que contém os dados completos do recomendado, e `similaridade`, com o valor do cosseno. A navegação usa o ID interno devolvido em `livro.id`.
 
-O adaptador de dados lê `capa_url`, `ano_publicacao`, `nota`, `avaliacoes`, `paginas`, `editora` e `url` da API. Com `nota` e `avaliacoes` preenchidos, a tela inicial mostra as fileiras "Mais bem avaliados" e "Mais populares", o destaque é escolhido por nota e a página do livro mostra o link "Ver no Goodreads". Campos `null` são ignorados e a interface continua funcionando só com as fileiras por gênero.
+O adaptador de dados lê `capa_url`, `ano_publicacao`, `nota`, `avaliacoes`, `paginas`, `editora` e `url` da API. Com `nota` e `avaliacoes` preenchidos, a tela inicial mostra as fileiras "Mais bem avaliados" e "Mais populares", o destaque é escolhido por nota e a página do livro mostra o link para o Goodreads. Campos `null` são ignorados e a interface continua funcionando só com as fileiras por gênero. Escapes literais vindos do dataset, como `Hodder \u0026 Stoughton` na editora, são convertidos no caractere correspondente.
 
 Se a resposta de similares for uma lista vazia, a página informa que não há similares cadastrados para aquele livro. Se a consulta falhar, mantém o detalhe e apresenta uma mensagem de erro na seção de recomendações.
 
@@ -78,7 +79,7 @@ Os campos opcionais e os nomes das colunas do dataset, como `title`, `author`, `
 ## Conferir a integração
 
 - Carregar o catálogo e buscar três livros por título ou autor.
-- Abrir um livro, conferir ano e capa e navegar para um dos similares.
+- Abrir um livro, conferir capa, nota, editora e sinopse e navegar para um dos similares.
 - No lote validado, conferir *The House in the Cerulean Sea* com *Somewhere Beyond the Sea* como primeiro similar, próximo de 83%.
 - Conferir a busca pelo teclado, o botão voltar e o layout no celular.
 - Verificar a mensagem de indisponibilidade quando o serviço de recomendações falhar.
@@ -89,7 +90,7 @@ O workflow `.github/workflows/pages.yml` executa os testes do frontend e prepara
 
 Em **Settings → Pages**, a origem de publicação deve ser **GitHub Actions**. Após a revisão e o merge na `main`, o workflow publica o conteúdo no Pages. A execução manual também está disponível em **Actions**, mas o job de publicação aceita somente a `main`.
 
-O endereço esperado é `https://vitorrsan.github.io/recomendador-livros/`; confirme o endereço efetivo na execução do workflow antes de divulgá-lo. Na API do Railway, a origem `https://vitorrsan.github.io` deve estar em `CORS_ORIGINS`, junto das origens locais. A origem não inclui `/recomendador-livros/` nem uma barra final.
+O site publicado fica em `https://vitorrsan.github.io/recomendador-livros/`. Na API do Railway, a origem `https://vitorrsan.github.io` deve estar em `CORS_ORIGINS`, junto das origens locais. A origem não inclui `/recomendador-livros/` nem uma barra final.
 
 ## Segurança da interface
 
