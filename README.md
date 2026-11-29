@@ -24,11 +24,11 @@ A API percorre os candidatos por cosseno decrescente, pula o próprio livro e bu
 
 ## Estrutura e responsabilidades
 
-| Parte | Responsabilidade do grupo | Onde encontrar |
+| Parte e integrante | Responsabilidade | Onde encontrar |
 |---|---|---|
-| Frontend · Pessoa 1 | Catálogo, busca por título ou autor, acessibilidade por teclado e navegação pelos similares. HTML, CSS e JavaScript no GitHub Pages. | [Interface e instruções locais](frontend/README.md) |
-| Dados e PLN · Pessoa 2 | Preparação do catálogo, representação textual e exportação do lote de vetores e metadados. | [Arquivos do lote](Data/) · [Notebook de limpeza](Data/Limpeza_de_dado.ipynb) |
-| Backend e integração · Pessoa 3 | API FastAPI, persistência com SQLModel e SQLite, migrações com Alembic, importação por ID Goodreads e consulta de recomendações com NumPy. A API roda no Railway com volume persistente. | [Guia do backend](backend/README.md) |
+| Frontend · Lucas Rodrigues ([@LucasRodrigues-Tech](https://github.com/LucasRodrigues-Tech)) | Catálogo, busca por título ou autor, acessibilidade por teclado e navegação pelos similares. HTML, CSS e JavaScript no GitHub Pages. | [Interface e instruções locais](frontend/README.md) |
+| Dados e PLN · [@Amaraldaora13](https://github.com/Amaraldaora13) | Preparação do catálogo, representação textual e exportação do lote de vetores e metadados. | [Arquivos do lote](Data/) · [Notebook de limpeza](Data/Limpeza_de_dado.ipynb) |
+| Backend e integração · Vitor Alexandre ([@VitorrSan](https://github.com/VitorrSan)) | API FastAPI, persistência com SQLModel e SQLite, migrações com Alembic, importação por ID Goodreads e consulta de recomendações com NumPy. A API roda no Railway com volume persistente. | [Guia do backend](backend/README.md) |
 
 O lote usado pela aplicação está versionado em `Data/`. Use os três arquivos juntos para reproduzir a demonstração.
 
